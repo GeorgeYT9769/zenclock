@@ -13,6 +13,15 @@ const App: React.FC = () => {
     return [...GOOGLE_FONTS, ...custom];
   }, []);
 
+  // Safe localStorage helper
+  const savePreference = (key: string, value: string) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch (e) {
+      console.warn("Storage access denied:", e);
+    }
+  };
+
   // Inject @font-face rules for local TTF files
   useEffect(() => {
     const customFonts = getCustomFonts() as (FontStyle & { url: string })[];
@@ -33,6 +42,7 @@ const App: React.FC = () => {
         src: url('${font.url}') format('truetype');
         font-weight: normal;
         font-style: normal;
+        font-display: swap;
       }
     `).join('\n');
 
@@ -54,12 +64,16 @@ const App: React.FC = () => {
 
   // Persist font choice
   useEffect(() => {
-    const saved = localStorage.getItem('zenclock_font_index');
-    if (saved !== null) {
-      const idx = parseInt(saved, 10);
-      if (idx < allFonts.length) {
-        setFontIndex(idx);
+    try {
+      const saved = localStorage.getItem('zenclock_font_index');
+      if (saved !== null) {
+        const idx = parseInt(saved, 10);
+        if (idx >= 0 && idx < allFonts.length) {
+          setFontIndex(idx);
+        }
       }
+    } catch (e) {
+      console.warn("Could not load saved font index");
     }
   }, [allFonts.length]);
 
@@ -71,7 +85,7 @@ const App: React.FC = () => {
       } else {
         next = (prev - 1 + allFonts.length) % allFonts.length;
       }
-      localStorage.setItem('zenclock_font_index', next.toString());
+      savePreference('zenclock_font_index', next.toString());
       return next;
     });
   }, [allFonts.length]);
@@ -87,7 +101,7 @@ const App: React.FC = () => {
   };
 
   const handleTouchEnd = () => {
-    if (!touchStartX.current || !touchEndX.current) return;
+    if (touchStartX.current === null || touchEndX.current === null) return;
     
     const distance = touchStartX.current - touchEndX.current;
     const isLeftSwipe = distance > minSwipeDistance;
@@ -98,6 +112,9 @@ const App: React.FC = () => {
     } else if (isRightSwipe) {
       changeFont('prev');
     }
+    
+    touchStartX.current = null;
+    touchEndX.current = null;
   };
 
   // Keyboard support
@@ -112,26 +129,29 @@ const App: React.FC = () => {
 
   // UI Visibility Timeout
   useEffect(() => {
-    const timeout = setTimeout(() => setShowControls(false), 3000);
+    let timeoutId: number;
     const handleActivity = () => {
       setShowControls(true);
-      clearTimeout(timeout);
-      setTimeout(() => setShowControls(false), 3000);
+      window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(() => setShowControls(false), 3000);
     };
+    
     window.addEventListener('mousemove', handleActivity);
     window.addEventListener('touchstart', handleActivity);
+    handleActivity(); // Initialize timeout
+
     return () => {
       window.removeEventListener('mousemove', handleActivity);
       window.removeEventListener('touchstart', handleActivity);
-      clearTimeout(timeout);
+      window.clearTimeout(timeoutId);
     };
   }, []);
 
-  const currentFont = allFonts[fontIndex];
+  const currentFont = allFonts[fontIndex] || GOOGLE_FONTS[0];
 
   return (
     <div 
-      className="fixed inset-0 bg-black flex flex-col items-center justify-center overflow-hidden"
+      className="fixed inset-0 bg-black flex flex-col items-center justify-center overflow-hidden touch-none"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
@@ -143,7 +163,7 @@ const App: React.FC = () => {
       <div className="relative z-10 text-center px-4 w-full flex flex-col items-center justify-center">
         <div 
           style={{ fontFamily: currentFont.fontFamily }}
-          className="text-white text-7xl sm:text-8xl md:text-9xl lg:text-[12rem] xl:text-[15rem] font-bold tracking-tight transition-all duration-300 select-none cursor-default"
+          className="text-white text-7xl sm:text-8xl md:text-9xl lg:text-[12rem] xl:text-[15rem] font-bold tracking-tight transition-all duration-300 select-none cursor-default leading-none"
         >
           {time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}
           <span className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl align-middle ml-2 opacity-80">
@@ -167,8 +187,8 @@ const App: React.FC = () => {
       >
         <div className="flex items-center gap-6 px-6 py-2 bg-white/5 rounded-full backdrop-blur-sm border border-white/10">
           <button 
-            onClick={() => changeFont('prev')}
-            className="text-white/40 hover:text-white transition-colors p-2 pointer-events-auto"
+            onClick={(e) => { e.stopPropagation(); changeFont('prev'); }}
+            className="text-white/40 hover:text-white transition-colors p-2 pointer-events-auto active:scale-95"
             aria-label="Previous Font"
           >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -186,8 +206,8 @@ const App: React.FC = () => {
           </div>
 
           <button 
-            onClick={() => changeFont('next')}
-            className="text-white/40 hover:text-white transition-colors p-2 pointer-events-auto"
+            onClick={(e) => { e.stopPropagation(); changeFont('next'); }}
+            className="text-white/40 hover:text-white transition-colors p-2 pointer-events-auto active:scale-95"
             aria-label="Next Font"
           >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -205,12 +225,14 @@ const App: React.FC = () => {
       <button 
         onClick={() => {
             if (!document.fullscreenElement) {
-                document.documentElement.requestFullscreen();
+                document.documentElement.requestFullscreen().catch(err => {
+                  console.error(`Error attempting to enable full-screen mode: ${err.message}`);
+                });
             } else if (document.exitFullscreen) {
                 document.exitFullscreen();
             }
         }}
-        className={`absolute top-6 right-6 text-white/20 hover:text-white/60 transition-opacity duration-700 pointer-events-auto ${
+        className={`absolute top-6 right-6 text-white/20 hover:text-white/60 transition-opacity duration-700 pointer-events-auto active:scale-90 ${
             showControls ? 'opacity-100' : 'opacity-0'
         }`}
       >
