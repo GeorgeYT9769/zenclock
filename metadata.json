@@ -1,0 +1,5 @@
+{
+  "name": "ZenClock AMOLED",
+  "description": "A minimalist, battery-saving clock application designed for AMOLED screens. Features swipe-to-change typography, high-contrast white-on-black design, and seamless orientation support.",
+  "requestFramePermissions": []
+}
